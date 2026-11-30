@@ -521,7 +521,7 @@
   <button id="btnQuitarHoja" class="hoja-btn hoja-quitar" style="display:none">🗑️ Quitar hoja</button>
 </div>
 
-<div id="overlay"><div class="caja"><div class="spinner"></div>Generando PDF…</div></div>
+<div id="overlay"><div class="caja"><div class="spinner"></div><span id="overlayTxt">Generando PDF…</span></div></div>
 
 <script>
 "use strict";
@@ -836,6 +836,7 @@ function ponerCanvasEnPdf(pdf, canvas, esPrimeraHoja){
       const altoFranjaMM = (altoFranja * anchoUtil) / canvas.width;
       if(!primeraFranja) pdf.addPage();
       pdf.addImage(temp.toDataURL("image/jpeg", CALIDAD), "JPEG", margen, margen, anchoUtil, altoFranjaMM);
+      temp.width = temp.height = 0;            // libera el lienzo temporal
       primeraFranja = false; posicionY += altoFranja;
     }
   }
@@ -843,6 +844,7 @@ function ponerCanvasEnPdf(pdf, canvas, esPrimeraHoja){
 
 async function generarPdfBlob(){
   const overlay = document.getElementById("overlay");
+  const overlayTxt = document.getElementById("overlayTxt");
   overlay.style.display = "flex";
   try{
     guardarHojaActual();                       // captura lo que está en pantalla
@@ -851,11 +853,13 @@ async function generarPdfBlob(){
     // compress:true reduce bastante el tamaño final del PDF
     const pdf = new jsPDF({ unit:"mm", format:"a4", orientation:"portrait", compress:true });
 
-    // Escala 1.5 en vez de 2: ~44% menos píxeles -> más rápido y menos
-    // memoria, evitando que falle cuando hay varias hojas. Sigue nítido.
-    const ESCALA = 1.5;
+    const total = hojas.length;
+    // Escala adaptable: con muchas hojas se baja para no agotar la memoria
+    // del navegador (lo que hacía fallar el guardado). Sigue legible.
+    const ESCALA = total > 25 ? 1.1 : (total > 12 ? 1.3 : 1.5);
 
-    for(let i = 0; i < hojas.length; i++){
+    for(let i = 0; i < total; i++){
+      if(overlayTxt) overlayTxt.textContent = "Generando PDF… hoja " + (i + 1) + " de " + total;
       await mostrarHoja(i);                     // pinta la hoja i (espera firmas)
       const canvas = await html2canvas(hoja, {
         scale: ESCALA, useCORS: true, backgroundColor: "#ffffff",
@@ -863,13 +867,17 @@ async function generarPdfBlob(){
         ignoreElements: (el) => el.classList && el.classList.contains("no-pdf")
       });
       ponerCanvasEnPdf(pdf, canvas, i === 0);
+      // Libera de inmediato la memoria del canvas (clave con muchas hojas)
+      canvas.width = canvas.height = 0;
       // Cede el hilo entre hojas para que el navegador no se congele
       await new Promise(r => setTimeout(r, 0));
     }
 
+    if(overlayTxt) overlayTxt.textContent = "Armando el PDF…";
     await mostrarHoja(0);                        // regresa a la primera hoja en pantalla
     return pdf.output("blob");
   }finally{
+    if(overlayTxt) overlayTxt.textContent = "Generando PDF…";
     overlay.style.display = "none";
   }
 }
